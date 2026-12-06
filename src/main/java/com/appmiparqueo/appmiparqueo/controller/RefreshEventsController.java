@@ -4,26 +4,30 @@ import javax.servlet.http.HttpSession;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.ResponseBody;
+import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import com.appmiparqueo.appmiparqueo.service.DisponibilidadEventPublisher;
 
-@Controller
-@RequestMapping("/view/cliente/disponibilidad")
-public class DisponibilidadController {
+@RestController
+public class RefreshEventsController {
     private final DisponibilidadEventPublisher eventPublisher;
 
-    public DisponibilidadController(DisponibilidadEventPublisher eventPublisher) {
+    public RefreshEventsController(DisponibilidadEventPublisher eventPublisher) {
         this.eventPublisher = eventPublisher;
     }
 
-    @GetMapping(value = "/eventos", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    @ResponseBody
+    @GetMapping(value = "/view/eventos", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<SseEmitter> eventos(HttpSession session) {
-        if (session.getAttribute("authenticatedUser") == null) {
+        if (session == null || session.getAttribute("authenticatedUser") == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        return ResponseEntity.ok(eventPublisher.subscribe());
+    }
+
+    @GetMapping(value = "/api/eventos", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public ResponseEntity<SseEmitter> eventosApi(HttpSession session) {
+        if (session == null || session.getAttribute("authenticatedUser") == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         return ResponseEntity.ok(eventPublisher.subscribe());
