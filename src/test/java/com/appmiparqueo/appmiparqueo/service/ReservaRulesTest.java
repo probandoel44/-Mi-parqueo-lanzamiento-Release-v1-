@@ -21,17 +21,32 @@ class ReservaRulesTest {
     }
 
     @Test
-    void acceptsMaximumDurationAndRejectsLongerPeriods() {
-        ReservaRules.validatePeriod(START, START.plusHours(24));
-
-        assertThrows(IllegalArgumentException.class,
-                () -> ReservaRules.validatePeriod(START, START.plusHours(24).plusNanos(1)));
+    void acceptsOneMinuteTwentyFiveHoursAndThirtyDays() {
+        ReservaRules.validatePeriod(START, START.plusMinutes(1));
+        ReservaRules.validatePeriod(START, START.plusHours(25));
+        ReservaRules.validatePeriod(START, START.plusDays(30));
     }
 
     @Test
-    void rejectsMissingOrNonPositivePeriods() {
+    void rejectsDurationsShorterThanOneMinute() {
+        assertThrows(IllegalArgumentException.class,
+                () -> ReservaRules.validatePeriod(START, START.plusSeconds(59)));
+    }
+
+    @Test
+    void rejectsDurationsLongerThanThirtyDays() {
+        assertThrows(IllegalArgumentException.class,
+                () -> ReservaRules.validatePeriod(START, START.plusDays(30).plusSeconds(1)));
+    }
+
+    @Test
+    void rejectsMissingOrEqualPeriods() {
         assertThrows(IllegalArgumentException.class, () -> ReservaRules.validatePeriod(null, START));
         assertThrows(IllegalArgumentException.class, () -> ReservaRules.validatePeriod(START, START));
+    }
+
+    @Test
+    void rejectsEndBeforeStart() {
         assertThrows(IllegalArgumentException.class,
                 () -> ReservaRules.validatePeriod(START.plusHours(1), START));
     }
