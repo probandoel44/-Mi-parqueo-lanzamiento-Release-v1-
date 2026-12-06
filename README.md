@@ -190,32 +190,26 @@ No uses las credenciales locales de MySQL en producción. Configura usuario y co
 Desde la carpeta del proyecto, en PowerShell:
 
 ```powershell
+npm.cmd --prefix frontend run build
 .\mvnw.cmd spring-boot:run
 ```
 
+El build de React usa `base: "/"` y copia `index.html` y `assets/` a `src/main/resources/static`. No ejecutes el build desde otro directorio sin ajustar la ruta configurada en `frontend/vite.config.js`.
+
 La aplicación queda disponible en:
 
-- Inicio de sesión: http://localhost:8081/login.html
-- Panel de cliente: http://localhost:8081/view/cliente
-- Panel de administración: http://localhost:8081/dashboard
-- Administración de usuarios: http://localhost:8081/view/usuarios/list
+- Inicio de sesión: http://localhost:8081/
+- Inicio de sesión Hash: http://localhost:8081/#/login
+- Panel de administración: http://localhost:8081/#/dashboard
+- Panel de cliente: http://localhost:8081/#/cliente
 
-Para ejecutar las pruebas:
+Para compilar producción y pruebas sin ejecutar la base de datos real:
 
 ```powershell
-.\mvnw.cmd test
+.\mvnw.cmd test-compile
 ```
 
-## Cuentas de demostración
-
-Al iniciar, la aplicación crea estas cuentas si sus correos todavía no existen:
-
-| Perfil | Usuario | Contraseña inicial |
-| --- | --- | --- |
-| Administrador | `admin@miparqueo.local` | `admin` |
-| Cliente | `cliente@miparqueo.local` | `cliente` |
-
-Las contraseñas se guardan como hashes BCrypt. El inicializador no reemplaza la contraseña de una cuenta existente; si ya había una cuenta con ese correo, su contraseña puede ser distinta. Cambia las claves de demostración antes de usar la aplicación fuera del entorno local.
+La suite completa se ejecuta con `.\mvnw.cmd clean test` solo en un entorno de pruebas aislado; este proyecto está configurado actualmente contra MySQL local.
 
 El administrador se identifica por el correo configurado en `app.admin.email`. Las demás cuentas se tratan como clientes.
 
@@ -249,23 +243,23 @@ Los estados indican implementación en código, no ejecución verificada. La lec
 
 | Requerimiento | Módulo y código | Pruebas | Estado |
 | --- | --- | --- | --- |
-| R01. Consultar disponibilidad por período y reservar un puesto. | `controller/ClienteController.java`, `service/ParqueaderoService.java`, `repository/ReservaRepository.java`, `static/js/cliente.js` | `ReservaRulesTest`, `AppmiparqueoApplicationTests` (consulta y concurrencia) | Implementado en código; pruebas pendientes de ejecución. |
-| R02. Extender/cancelar y actualizar disponibilidad conservando historial. | `ClienteController.java`, `ParqueaderoService.java`, `cliente.html`, `cliente.js` | `AppmiparqueoApplicationTests` (extensión, conflicto, cancelación y vencimiento) | Implementado en código; pruebas pendientes de ejecución. |
-| R03. Confirmar creación, extensión y cancelación dentro de la aplicación. | `ParqueaderoService.java`, `repository/AlertaRepository.java`, `cliente.html` | `AppmiparqueoApplicationTests` (avisos) | Implementado como notificación interna persistida; no se envía correo ni SMS. |
-| R04. Reconocer placa o simular lectura del código de un vehículo. | `service/SimuladorAccesoService.java`, `controller/AccesoSimuladoController.java`, `movimientos.html`, `model/Vehiculo.java` | `SimuladorAccesoServiceTest` | Simulado con entrada de texto; no hay OCR, cámara ni lector QR físico. |
-| R05. Accionar una barrera después de una lectura válida. | `service/BarreraSimulada.java`, `SimuladorAccesoService.java` | `BarreraSimuladaTest`, `SimuladorAccesoServiceTest` | Ciclo de apertura/cierre simulado; integración física pendiente. |
-| R06. Guardar entradas y salidas con fecha y hora. | `service/ParqueaderoService.java`, `model/Movimiento.java`, `repository/MovimientoRepository.java` | `AppmiparqueoApplicationTests` (ciclo de estacionamiento) | Implementado para operaciones manuales y simuladas; pruebas pendientes de ejecución. |
-| R07. Sincronizar lectura, operación y persistencia. | `ParqueaderoService.java`, `repository/PuestoRepository.java`, `repository/ReservaRepository.java` | `AppmiparqueoApplicationTests` (concurrencia) | Transacciones y bloqueo de puesto implementados en una instancia; sincronización con dispositivo físico pendiente. |
-| R08. Informar errores y registrar incidentes de acceso/operación. | `controller/AccesoSimuladoController.java`, `controller/MovimientosController.java`, `ParqueaderoService.java`, `AlertasController.java` | `SimuladorAccesoServiceTest`; falta prueba de integración para persistencia del incidente | Parcial: se registran errores de movimiento y lectura simulada como alertas administrativas. |
-| R09. Consultar historial propio de movimientos y reservas. | `ClienteController.java`, `MovimientoRepository.java`, `ReservaRepository.java`, `cliente.html` | `AppmiparqueoApplicationTests` (panel e historial de reserva) | Implementado en código; pruebas pendientes de ejecución. |
-| R10. Mantener actualizada la disponibilidad de la interfaz. | `DisponibilidadController.java`, `DisponibilidadEventPublisher.java`, `ClienteController.java`, `cliente.js` | Falta prueba de integración de SSE y actualización visual | Implementado mediante eventos SSE dentro de la instancia; sin SLA acordado y sin propagación entre varias instancias. |
+| R01. Consultar disponibilidad por período y reservar un puesto. | `ClientPage.jsx`, `ReservaApiController.java`, `ParqueaderoService.java`, `ReservaRepository.java` | `ReservaRulesTest`, pruebas de integración pendientes de ejecución segura | Implementado en React, API REST y JPA; la persistencia real con sesión debe verificarse visualmente. |
+| R02. Extender/cancelar y actualizar disponibilidad conservando historial. | `ReservaApiController.java`, `ParqueaderoService.java`, `ReservaRepository.java` | `ReservaRulesTest`, `AppmiparqueoApplicationTests` | Backend implementado para extender y cancelar; React no verifica actualmente la extensión visualmente. |
+| R03. Confirmar creación, extensión y cancelación dentro de la aplicación. | `ParqueaderoService.java`, `ReservaApiController.java`, `AlertaRepository.java` | Pruebas pendientes de ejecución segura | Confirmación persistida mediante reservas y notificaciones; no se envía correo ni SMS. |
+| R04. Reconocer placa o simular lectura del código de un vehículo. | `SimuladorAccesoService.java`, `AdminApiController.java`, `Vehiculo.java` | `SimuladorAccesoServiceTest` | Simulado con entrada de texto; no hay OCR, cámara ni lector QR físico. |
+| R05. Accionar una barrera después de una lectura válida. | `BarreraSimulada.java`, `SimuladorAccesoService.java` | `BarreraSimuladaTest`, `SimuladorAccesoServiceTest` | Ciclo de apertura/cierre simulado; integración física pendiente. |
+| R06. Guardar entradas y salidas con fecha y hora. | `ParqueaderoService.java`, `Movimiento.java`, `MovimientoRepository.java` | `AppmiparqueoApplicationTests` | Implementado en código para operaciones manuales y simuladas; pruebas MySQL pendientes. |
+| R07. Sincronizar lectura, operación y persistencia. | `ParqueaderoService.java`, `PuestoRepository.java`, `ReservaRepository.java` | `AppmiparqueoApplicationTests` | Transacciones implementadas en una instancia; sincronización con dispositivo físico pendiente. |
+| R08. Informar errores y registrar incidentes de acceso/operación. | `AdminApiController.java`, `ParqueaderoService.java`, `AlertaRepository.java` | Pruebas pendientes de ejecución segura | Se registran movimientos y errores como alertas según el flujo; falta evidencia visual integrada. |
+| R09. Consultar historial propio de movimientos y reservas. | `ClientPage.jsx`, `ClientApiController.java`, `MovimientoRepository.java`, `ReservaRepository.java` | `AppmiparqueoApplicationTests` | Implementado en API y React; pendiente prueba visual con usuario cliente real. |
+| R10. Mantener actualizada la disponibilidad de la interfaz. | `DisponibilidadEventPublisher.java`, `RefreshEventsController.java`, `ClientPage.jsx` | Falta integración visual de SSE en React | Backend SSE disponible; frontend no consume `EventSource` confirmado. |
 
 ## Plataforma y capas
 
 - Sistema operativo de desarrollo observado: Windows; su versión no está especificada. El proyecto requiere Java 17 y Maven Wrapper (`mvnw.cmd`).
 - Backend: Spring Boot 2.5.14, Spring MVC y Bean Validation. El starter web utiliza normalmente Tomcat embebido; no se configura un servidor externo.
 - Reglas: servicios Spring (`service`). Persistencia: Spring Data JPA y MySQL Connector/J 8.0.33 (`repository` y `model`).
-- Interfaz: Thymeleaf, HTML, CSS y JavaScript sin framework frontend adicional (`templates` y `static`).
+- Interfaz: React con Vite y React Router usando HashRouter, HTML, CSS y JavaScript. El build servido por Spring se encuentra en `src/main/resources/static`.
 - Seguridad existente: BCrypt y sesión web con interceptor de acceso por rol. La aplicación no incorpora `spring-boot-starter-security`; no se ha documentado una política formal de CSRF, privacidad ni conservación de datos.
 - Pruebas: JUnit 5, Mockito y Spring Test, gestionados por Spring Boot Test. No se encontró una base en memoria ni configuración de perfil de pruebas.
 
@@ -286,7 +280,7 @@ $env:SPRING_DATASOURCE_PASSWORD = "<clave-local>"
 ```
 
 4. Desde la carpeta raíz, inicia con `.\mvnw.cmd spring-boot:run`. La aplicación usa el puerto `8081`. El inicializador crea datos de demostración si faltan.
-5. Inicia sesión en `http://localhost:8081/login.html`. El cliente puede registrar vehículos, consultar horarios, reservar, extender/cancelar y ver confirmaciones. En administración, `Movimientos` permite operaciones manuales y un simulador de placa/código.
+5. Inicia sesión en `http://localhost:8081/` o `http://localhost:8081/#/login`. El cliente puede usar las rutas Hash React para consultar vehículos, reservas y pagos. En administración, `Movimientos` permite operaciones manuales y un simulador de placa/código.
 
 ### Pruebas
 
