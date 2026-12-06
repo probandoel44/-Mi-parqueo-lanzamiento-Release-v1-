@@ -1,6 +1,7 @@
 package com.appmiparqueo.appmiparqueo.repository;
 
 import com.appmiparqueo.appmiparqueo.model.Movimiento;
+import com.appmiparqueo.appmiparqueo.model.Reserva;
 import com.appmiparqueo.appmiparqueo.model.Vehiculo;
 import java.util.List;
 import java.util.Optional;
@@ -12,6 +13,8 @@ public interface MovimientoRepository extends JpaRepository<Movimiento, Integer>
     List<Movimiento> findByFechaSalidaIsNullOrderByFechaIngresoDesc();
     List<Movimiento> findByReserva_Usuario_CorreoOrderByFechaIngresoDesc(String correo);
     List<Movimiento> findByVehiculoIn(List<Vehiculo> vehiculos);
+    List<Movimiento> findByVehiculo(Vehiculo vehiculo);
+    List<Movimiento> findByReserva(Reserva reserva);
     Optional<Movimiento> findFirstByVehiculo_PlacaIgnoreCaseAndFechaSalidaIsNullOrderByFechaIngresoDesc(String placa);
     long countByFechaSalidaIsNull();
     long countByReserva_Usuario_CorreoAndFechaSalidaIsNotNull(String correo);

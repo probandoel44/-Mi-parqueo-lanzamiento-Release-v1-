@@ -14,8 +14,12 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface ReservaRepository extends JpaRepository<Reserva, Integer> {
+    List<Reserva> findAllByOrderByHoraInicioDesc();
     List<Reserva> findByUsuarioOrderByHoraInicioDesc(Usuarios usuario);
     List<Reserva> findByUsuarioAndEstadoOrderByHoraInicioDesc(Usuarios usuario, String estado);
+    Optional<Reserva> findByIdAndUsuario(Integer id, Usuarios usuario);
+    List<Reserva> findByEstadoOrderByHoraInicioAsc(String estado);
+    List<Reserva> findByVehiculo(Vehiculo vehiculo);
     Optional<Reserva> findFirstByVehiculoAndEstadoOrderByHoraInicioDesc(Vehiculo vehiculo, String estado);
     List<Reserva> findByEstadoAndHoraFinEstimadaLessThanEqual(String estado, LocalDateTime hora);
     List<Reserva> findByEspacio_IdAndEstadoInAndHoraFinEstimadaAfter(
