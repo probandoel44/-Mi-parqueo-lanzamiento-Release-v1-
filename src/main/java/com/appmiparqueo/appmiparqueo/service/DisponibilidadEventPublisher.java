@@ -38,6 +38,7 @@ public class DisponibilidadEventPublisher {
         for (SseEmitter emitter : emitters) {
             try {
                 emitter.send(SseEmitter.event().name("availability").data("updated"));
+                emitter.send(SseEmitter.event().name("refresh").data("updated"));
             } catch (IOException ex) {
                 emitters.remove(emitter);
                 emitter.completeWithError(ex);

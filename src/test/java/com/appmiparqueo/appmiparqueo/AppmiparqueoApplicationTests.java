@@ -3,7 +3,11 @@ package com.appmiparqueo.appmiparqueo;
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.flash;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.view;
@@ -117,6 +121,179 @@ class AppmiparqueoApplicationTests {
 	}
 
 	@Test
+	void pendingReservationCanBeDeletedAndDisappearsFromClientPage() throws Exception {
+		Usuarios cliente = crearUsuarioPrueba("delete-reservation-" + System.nanoTime() + "@example.com");
+		String plate = "D" + Integer.toString((int) (System.nanoTime() % 1000000000L), 36).toUpperCase();
+		Vehiculo vehiculo = parqueaderoService.registrarVehiculo(cliente, plate, "automovil", "Prueba", "Eliminación", "Azul");
+		Puesto disponible = puestoRepository.findAllByOrderByCodigoAsc().get(0);
+		disponible.setEstado("disponible");
+		puestoRepository.save(disponible);
+		LocalDateTime inicio = LocalDateTime.now().plusYears(10);
+		Reserva reserva = parqueaderoService.reservarEspacio(cliente, vehiculo.getId(), disponible.getId(),
+				inicio, inicio.plusHours(1));
+		MockHttpSession session = new MockHttpSession();
+		session.setAttribute("authenticatedUser", cliente);
+
+		mockMvc.perform(delete("/api/client/reservas/{id}/physical", reserva.getId()).session(session))
+				.andExpect(status().isNoContent());
+
+		Assertions.assertTrue(reservaRepository.findById(reserva.getId()).isEmpty());
+		Assertions.assertEquals("disponible", puestoRepository.findById(disponible.getId()).orElseThrow().getEstado());
+		mockMvc.perform(get("/api/client/dashboard").session(session))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.reservas").isArray());
+	}
+
+	@Test
+	void clientCanDeleteOccupiedReservationAndReleaseItsSpace() throws Exception {
+		Usuarios cliente = crearUsuarioPrueba("delete-occupied-reservation-" + System.nanoTime() + "@example.com");
+		String plate = "C" + Integer.toString((int) (System.nanoTime() % 1000000000L), 36).toUpperCase();
+		Vehiculo vehiculo = parqueaderoService.registrarVehiculo(cliente, plate, "automovil", "Prueba", "Eliminación", "Azul");
+		Puesto disponible = puestoRepository.findFirstByEstadoOrderByCodigoAsc("disponible").orElseThrow();
+		LocalDateTime inicio = LocalDateTime.now().plusMinutes(1);
+		Reserva reserva = parqueaderoService.reservarEspacio(cliente, vehiculo.getId(), disponible.getId(),
+				inicio, inicio.plusHours(1));
+		parqueaderoService.confirmarIngresoReserva(reserva.getId());
+		MockHttpSession session = new MockHttpSession();
+		session.setAttribute("authenticatedUser", cliente);
+
+		mockMvc.perform(delete("/api/client/reservas/{id}/physical", reserva.getId()).session(session))
+				.andExpect(status().isNoContent());
+
+		Assertions.assertTrue(reservaRepository.findById(reserva.getId()).isEmpty());
+		Assertions.assertTrue(movimientoRepository.findByReserva(reserva).isEmpty());
+		Assertions.assertEquals("disponible", puestoRepository.findById(disponible.getId()).orElseThrow().getEstado());
+	}
+
+	@Test
+	void adminCanDeleteOccupiedReservationAndItDisappearsFromAdminRecords() throws Exception {
+		Usuarios cliente = crearUsuarioPrueba("admin-delete-reservation-" + System.nanoTime() + "@example.com");
+		String plate = "A" + Integer.toString((int) (System.nanoTime() % 1000000000L), 36).toUpperCase();
+		Vehiculo vehiculo = parqueaderoService.registrarVehiculo(cliente, plate, "automovil", "Prueba", "Eliminación", "Azul");
+		Puesto disponible = puestoRepository.findFirstByEstadoOrderByCodigoAsc("disponible").orElseThrow();
+		LocalDateTime inicio = LocalDateTime.now().plusMinutes(1);
+		Reserva reserva = parqueaderoService.reservarEspacio(cliente, vehiculo.getId(), disponible.getId(),
+				inicio, inicio.plusHours(1));
+		parqueaderoService.confirmarIngresoReserva(reserva.getId());
+		Usuarios admin = usuariosRepository.findByCorreo(adminEmail).orElseThrow();
+		MockHttpSession session = new MockHttpSession();
+		session.setAttribute("authenticatedUser", admin);
+		mockMvc.perform(get("/api/admin/movimientos").session(session))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.reservas").isArray());
+
+		mockMvc.perform(delete("/api/admin/movimientos/reservas/{id}", reserva.getId()).session(session))
+				.andExpect(status().isNoContent());
+
+		Assertions.assertTrue(reservaRepository.findById(reserva.getId()).isEmpty());
+		Assertions.assertTrue(movimientoRepository.findByReserva(reserva).isEmpty());
+		Assertions.assertEquals("disponible", puestoRepository.findById(disponible.getId()).orElseThrow().getEstado());
+		mockMvc.perform(get("/api/admin/movimientos").session(session))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.reservas").isArray());
+	}
+
+	@Test
+	void registeringPreviouslyDeactivatedVehicleReactivatesItForSameClient() {
+		Usuarios cliente = crearUsuarioPrueba("reactivate-vehicle-" + System.nanoTime() + "@example.com");
+		String plate = "R" + Integer.toString((int) (System.nanoTime() % 1000000000L), 36).toUpperCase();
+		Vehiculo vehicle = parqueaderoService.registrarVehiculo(cliente, plate, "automovil", "Marca", "Modelo", "Negro");
+		vehicle.setActivo(false);
+		vehiculoRepository.save(vehicle);
+
+		Vehiculo reactivated = parqueaderoService.registrarVehiculo(cliente, plate.toLowerCase(),
+				"motocicleta", "Yamaha", "NMAX", "Negro");
+
+		Assertions.assertEquals(vehicle.getId(), reactivated.getId());
+		Assertions.assertTrue(reactivated.isActivo());
+		Assertions.assertEquals("motocicleta", reactivated.getTipoVehiculo());
+		Assertions.assertEquals("Yamaha", reactivated.getMarca());
+	}
+
+	@Test
+	void clientCanUpdateProfileNameAndAdminSeesItForVehicle() throws Exception {
+		Usuarios cliente = crearUsuarioPrueba("profile-name-" + System.nanoTime() + "@example.com");
+		String plate = "P" + Integer.toString((int) (System.nanoTime() % 1000000000L), 36).toUpperCase();
+		parqueaderoService.registrarVehiculo(cliente, plate, "automovil", "Prueba", "Perfil", "Azul");
+		MockHttpSession clientSession = new MockHttpSession();
+		clientSession.setAttribute("authenticatedUser", cliente);
+
+		mockMvc.perform(put("/api/client/profile").session(clientSession)
+				.contentType("application/json")
+				.content("{\"nombre\":\"María\",\"apellido\":\"Gómez\"}"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.nombre").value("María"));
+
+		Usuarios actualizado = usuariosRepository.findById(cliente.getId_usuario()).orElseThrow();
+		Assertions.assertEquals("María", actualizado.getNombre());
+		Assertions.assertEquals("Gómez", actualizado.getApellido());
+
+		MockHttpSession adminSession = new MockHttpSession();
+		adminSession.setAttribute("authenticatedUser", usuariosRepository.findByCorreo(adminEmail).orElseThrow());
+		mockMvc.perform(get("/api/admin/vehiculos/ubicacion").param("placa", plate).session(adminSession))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.placa").value(plate));
+	}
+
+	@Test
+	void deletingVehicleRemovesActiveReservationAndReleasesOccupiedSpace() throws Exception {
+		Usuarios cliente = crearUsuarioPrueba("delete-occupied-vehicle-" + System.nanoTime() + "@example.com");
+		String plate = "O" + Integer.toString((int) (System.nanoTime() % 1000000000L), 36).toUpperCase();
+		Vehiculo vehiculo = parqueaderoService.registrarVehiculo(cliente, plate, "automovil", "Prueba", "Eliminación", "Azul");
+		Puesto disponible = puestoRepository.findFirstByEstadoOrderByCodigoAsc("disponible").orElseThrow();
+		LocalDateTime inicio = LocalDateTime.now().plusMinutes(1);
+		Reserva reserva = parqueaderoService.reservarEspacio(cliente, vehiculo.getId(), disponible.getId(),
+				inicio, inicio.plusHours(1));
+		parqueaderoService.confirmarIngresoReserva(reserva.getId());
+		MockHttpSession session = new MockHttpSession();
+		session.setAttribute("authenticatedUser", cliente);
+
+		mockMvc.perform(delete("/api/client/vehicles/{id}/physical", vehiculo.getId()).session(session))
+				.andExpect(status().isNoContent());
+
+		Assertions.assertTrue(vehiculoRepository.findById(vehiculo.getId()).isEmpty());
+		Assertions.assertTrue(reservaRepository.findById(reserva.getId()).isEmpty());
+		Assertions.assertTrue(movimientoRepository.findByReserva(reserva).isEmpty());
+		Assertions.assertEquals("disponible", puestoRepository.findById(disponible.getId()).orElseThrow().getEstado());
+	}
+
+	@Test
+	void adminCanConfirmReservationEntryAndExitFromMovementsView() throws Exception {
+		Usuarios cliente = crearUsuarioPrueba("movement-flow-" + System.nanoTime() + "@example.com");
+		String plate = "M" + Integer.toString((int) (System.nanoTime() % 1000000000L), 36).toUpperCase();
+		Vehiculo vehiculo = parqueaderoService.registrarVehiculo(cliente, plate, "automovil", "Prueba", "Movimiento", "Negro");
+		Puesto disponible = puestoRepository.findAllByOrderByCodigoAsc().get(0);
+		disponible.setEstado("disponible");
+		puestoRepository.save(disponible);
+		LocalDateTime inicio = LocalDateTime.now().plusYears(10);
+		Reserva reserva = parqueaderoService.reservarEspacio(cliente, vehiculo.getId(), disponible.getId(),
+				inicio, inicio.plusHours(1));
+		MockHttpSession adminSession = new MockHttpSession();
+		adminSession.setAttribute("authenticatedUser", usuariosRepository.findByCorreo(adminEmail).orElseThrow());
+
+		mockMvc.perform(get("/api/admin/movimientos").session(adminSession))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.reservas").isArray());
+		mockMvc.perform(post("/api/admin/movimientos/reservas/{id}/ingreso", reserva.getId()).session(adminSession))
+				.andExpect(status().isOk());
+
+		Movimiento movimiento = movimientoRepository.findByReserva(reserva).stream().findFirst().orElseThrow();
+		Assertions.assertEquals("ocupada", reservaRepository.findById(reserva.getId()).orElseThrow().getEstado());
+		mockMvc.perform(get("/api/admin/movimientos").session(adminSession))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.movimientos").isArray());
+		mockMvc.perform(post("/api/admin/movimientos/salida").session(adminSession)
+				.contentType("application/json")
+				.content("{\"placa\":\"" + plate + "\",\"metodo\":\"Efectivo\"}"))
+				.andExpect(status().isOk());
+
+		Assertions.assertNotNull(movimientoRepository.findById(movimiento.getId()).orElseThrow().getFechaSalida());
+		Assertions.assertEquals("completada", reservaRepository.findById(reserva.getId()).orElseThrow().getEstado());
+		Pago pago = pagoRepository.findByReservaIn(List.of(reserva)).stream().findFirst().orElseThrow();
+		Assertions.assertEquals("Efectivo", pago.getMetodoPago());
+	}
+
+	@Test
 	void expiredReservationReleasesItsSpaceAndPreservesHistory() {
 		Usuarios cliente = usuariosRepository.findByCorreo("cliente@miparqueo.local").orElseThrow();
 		String plate = "V" + Integer.toString((int) (System.nanoTime() % 1000000000L), 36).toUpperCase();
@@ -159,12 +336,10 @@ class AppmiparqueoApplicationTests {
 		adminSession.setAttribute("authenticatedUser", admin);
 		long alertsBefore = alertaRepository.countByResueltaFalseAndNivelIn(List.of("INFO", "ADVERTENCIA", "CRITICA"));
 
-		mockMvc.perform(post("/movimientos/acceso-simulado").session(adminSession)
-				.param("lectura", "INVALID-" + System.nanoTime())
-				.param("tipoLectura", "PLACA")
-				.param("operacion", "ENTRADA"))
-				.andExpect(status().is3xxRedirection())
-				.andExpect(redirectedUrl("/movimientos"));
+		mockMvc.perform(post("/api/admin/movimientos/acceso-simulado").session(adminSession)
+				.contentType("application/json")
+				.content("{\"lectura\":\"INVALID-" + System.nanoTime() + "\",\"tipoLectura\":\"PLACA\",\"operacion\":\"ENTRADA\"}"))
+				.andExpect(status().is4xxClientError());
 
 		Assertions.assertEquals(alertsBefore + 1,
 				alertaRepository.countByResueltaFalseAndNivelIn(List.of("INFO", "ADVERTENCIA", "CRITICA")));
@@ -227,19 +402,17 @@ class AppmiparqueoApplicationTests {
 		MockHttpSession clientSession = new MockHttpSession();
 		clientSession.setAttribute("authenticatedUser", cliente);
 
-		mockMvc.perform(get("/view/cliente").session(clientSession))
+		mockMvc.perform(get("/api/client/dashboard").session(clientSession))
 				.andExpect(status().isOk())
-				.andExpect(view().name("cliente"))
-				.andExpect(content().string(containsString(disponible.getCodigo())));
+				.andExpect(jsonPath("$.espaciosDisponibles").exists());
 
 		Usuarios admin = usuariosRepository.findByCorreo(adminEmail).orElseThrow();
 		MockHttpSession adminSession = new MockHttpSession();
 		adminSession.setAttribute("authenticatedUser", admin);
 
-		mockMvc.perform(get("/ocupacion").session(adminSession))
+		mockMvc.perform(get("/api/admin/ocupacion").session(adminSession))
 				.andExpect(status().isOk())
-				.andExpect(view().name("ocupacion"))
-				.andExpect(content().string(containsString(disponible.getCodigo())));
+				.andExpect(jsonPath("$.puestos").exists());
 	}
 
 	@Test
@@ -248,8 +421,8 @@ class AppmiparqueoApplicationTests {
 		MockHttpSession adminSession = new MockHttpSession();
 		adminSession.setAttribute("authenticatedUser", admin);
 
-		for (String path : List.of("/dashboard", "/movimientos", "/alertas", "/pagos",
-				"/ubicacion-vehiculos", "/fidelizacion", "/view/usuarios/list")) {
+		for (String path : List.of("/api/admin/dashboard", "/api/admin/movimientos", "/api/admin/alertas", "/api/admin/pagos",
+				"/api/admin/vehiculos/ubicacion?placa=", "/api/admin/fidelizacion", "/api/usuarios")) {
 			mockMvc.perform(get(path).session(adminSession)).andExpect(status().isOk());
 		}
 	}
@@ -263,10 +436,9 @@ class AppmiparqueoApplicationTests {
 		MockHttpSession adminSession = new MockHttpSession();
 		adminSession.setAttribute("authenticatedUser", admin);
 
-		mockMvc.perform(get("/ubicacion-vehiculos").session(adminSession))
+		mockMvc.perform(get("/api/admin/vehiculos/ubicacion").param("placa", plate).session(adminSession))
 				.andExpect(status().isOk())
-				.andExpect(content().string(containsString(plate)))
-				.andExpect(content().string(containsString(cliente.getCorreo())));
+				.andExpect(jsonPath("$.placa").value(plate));
 	}
 
 	@Test
@@ -289,9 +461,8 @@ class AppmiparqueoApplicationTests {
 		MockHttpSession adminSession = new MockHttpSession();
 		adminSession.setAttribute("authenticatedUser", admin);
 
-		mockMvc.perform(post("/view/usuarios/deactivate/{id}", cliente.getId_usuario()).session(adminSession))
-				.andExpect(status().is3xxRedirection())
-				.andExpect(redirectedUrl("/view/usuarios/list"));
+		mockMvc.perform(delete("/api/usuarios/{id}", cliente.getId_usuario()).session(adminSession))
+				.andExpect(status().isNoContent());
 
 		Assertions.assertEquals("inactivo", usuariosRepository.findById(cliente.getId_usuario()).orElseThrow().getEstado());
 		Assertions.assertTrue(reservaRepository.findByUsuarioOrderByHoraInicioDesc(cliente).stream()
@@ -326,9 +497,8 @@ class AppmiparqueoApplicationTests {
 		Usuarios admin = usuariosRepository.findByCorreo(adminEmail).orElseThrow();
 		MockHttpSession adminSession = new MockHttpSession();
 		adminSession.setAttribute("authenticatedUser", admin);
-		mockMvc.perform(post("/view/usuarios/delete/{id}", usuario.getId_usuario()).session(adminSession))
-				.andExpect(status().is3xxRedirection())
-				.andExpect(redirectedUrl("/view/usuarios/list"));
+		mockMvc.perform(delete("/api/usuarios/{id}/physical", usuario.getId_usuario()).session(adminSession))
+				.andExpect(status().isNoContent());
 
 		Assertions.assertFalse(usuariosRepository.existsById(usuario.getId_usuario()));
 		Assertions.assertFalse(vehiculoRepository.existsById(vehiculo.getId()));

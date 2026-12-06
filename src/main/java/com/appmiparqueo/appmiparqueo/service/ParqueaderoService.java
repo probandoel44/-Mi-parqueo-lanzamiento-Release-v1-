@@ -79,8 +79,23 @@ public class ParqueaderoService {
             throw new IllegalArgumentException("El administrador no puede registrar vehículos de cliente.");
         }
         String normalizedPlate = normalizePlate(placa);
-        if (vehiculoRepository.findByPlacaIgnoreCaseAndActivoTrue(normalizedPlate).isPresent()) {
-            throw new IllegalArgumentException("La placa ya está registrada.");
+        Vehiculo vehiculoExistente = vehiculoRepository.findByPlacaIgnoreCase(normalizedPlate).orElse(null);
+        if (vehiculoExistente != null) {
+            if (vehiculoExistente.isActivo()) {
+                throw new IllegalArgumentException("La placa ya está registrada.");
+            }
+            if (!vehiculoExistente.getUsuario().getId_usuario().equals(owner.getId_usuario())) {
+                throw new IllegalArgumentException("La placa ya está registrada en otra cuenta.");
+            }
+            vehiculoExistente.setActivo(true);
+            vehiculoExistente.setTipoVehiculo(requiredValue(tipo, "tipo de vehículo"));
+            vehiculoExistente.setMarca(defaultValue(marca, "No especificada"));
+            vehiculoExistente.setModelo(defaultValue(modelo, "No especificado"));
+            vehiculoExistente.setColor(defaultValue(color, "No especificado"));
+            if (vehiculoExistente.getCodigoQr() == null) {
+                vehiculoExistente.setCodigoQr(generarCodigoQr());
+            }
+            return vehiculoRepository.save(vehiculoExistente);
         }
         Vehiculo vehiculo = new Vehiculo();
         vehiculo.setUsuario(owner);
@@ -158,6 +173,75 @@ public class ParqueaderoService {
         availabilityEvents.publishAfterCommit();
     }
 
+    @Transactional
+    public void eliminarReserva(Usuarios cuenta, Integer reservaId) {
+        Usuarios owner = usuariosRepository.findById(cuenta.getId_usuario())
+                .orElseThrow(() -> new IllegalArgumentException("No se encontró la cuenta cliente."));
+        Reserva reserva = reservaRepository.findLockedById(reservaId)
+                .orElseThrow(() -> new IllegalArgumentException("No se encontró la reserva."));
+        if (!reserva.getUsuario().getId_usuario().equals(owner.getId_usuario())) {
+            throw new IllegalArgumentException("La reserva no pertenece a tu cuenta.");
+        }
+        eliminarReservaPermanente(reserva);
+    }
+
+    @Transactional
+    public void eliminarReservaAdministrador(Integer reservaId) {
+        Reserva reserva = reservaRepository.findLockedById(reservaId)
+                .orElseThrow(() -> new IllegalArgumentException("No se encontró la reserva."));
+        eliminarReservaPermanente(reserva);
+    }
+
+    private void eliminarReservaPermanente(Reserva reserva) {
+        List<Pago> pagos = pagoRepository.findByReservaIn(List.of(reserva));
+        List<Movimiento> movimientos = movimientoRepository.findByReserva(reserva);
+        for (Movimiento movimiento : movimientos) {
+            ubicacionRepository.deleteAll(ubicacionRepository.findByMovimientoOrderByFechaRegistroDesc(movimiento));
+        }
+        pagoRepository.deleteAll(pagos);
+        movimientoRepository.deleteAll(movimientos);
+        Puesto puesto = reserva.getEspacio();
+        reservaRepository.delete(reserva);
+        actualizarEstadoPuesto(puesto, LocalDateTime.now());
+        crearNotificacionReserva(reserva.getUsuario(), "RESERVA_ELIMINADA",
+            "Reserva " + reserva.getCodigo() + " eliminada permanentemente.");
+        availabilityEvents.publishAfterCommit();
+    }
+
+    @Transactional
+    public void eliminarVehiculo(Usuarios cuenta, Integer vehiculoId) {
+        Usuarios owner = usuariosRepository.findById(cuenta.getId_usuario())
+                .orElseThrow(() -> new IllegalArgumentException("No se encontró la cuenta cliente."));
+        Vehiculo vehiculo = vehiculoRepository.findById(vehiculoId)
+                .orElseThrow(() -> new IllegalArgumentException("No se encontró el vehículo."));
+        if (!vehiculo.getUsuario().getId_usuario().equals(owner.getId_usuario())) {
+            throw new IllegalArgumentException("El vehículo no pertenece a tu cuenta.");
+        }
+        List<Reserva> reservas = reservaRepository.findByVehiculo(vehiculo);
+
+        for (Reserva reserva : reservas) {
+            pagoRepository.deleteAll(pagoRepository.findByReservaIn(List.of(reserva)));
+            List<Movimiento> movimientos = movimientoRepository.findByReserva(reserva);
+            for (Movimiento movimiento : movimientos) {
+                ubicacionRepository.deleteAll(ubicacionRepository.findByMovimientoOrderByFechaRegistroDesc(movimiento));
+            }
+            movimientoRepository.deleteAll(movimientos);
+        }
+        reservaRepository.deleteAll(reservas);
+
+        List<Movimiento> movimientosDirectos = movimientoRepository.findByVehiculo(vehiculo);
+        for (Movimiento movimiento : movimientosDirectos) {
+            ubicacionRepository.deleteAll(ubicacionRepository.findByMovimientoOrderByFechaRegistroDesc(movimiento));
+        }
+        movimientoRepository.deleteAll(movimientosDirectos);
+
+        for (Reserva reserva : reservas) {
+            actualizarEstadoPuesto(reserva.getEspacio(), LocalDateTime.now());
+        }
+        vehiculoRepository.delete(vehiculo);
+        availabilityEvents.publishAfterCommit();
+    }
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Reserva extenderReserva(Usuarios cuenta, Integer reservaId, LocalDateTime nuevaHoraFin) {
         expirarReservas(LocalDateTime.now());
@@ -177,9 +261,11 @@ public class ParqueaderoService {
             throw new IllegalArgumentException("La nueva hora debe ampliar el período reservado.");
         }
         ReservaRules.validatePeriod(reserva.getHoraInicio(), nuevaHoraFin);
+        final Integer reservaIdConst = reserva.getId();
+        final LocalDateTime horaInicio = reserva.getHoraInicio();
         boolean conflicto = !reservaRepository.findOverlappingReservations(espacio.getId(),
-                List.of("reservada"), reserva.getHoraInicio(), nuevaHoraFin).stream()
-                .filter(otra -> !otra.getId().equals(reserva.getId())).toList().isEmpty();
+                List.of("reservada"), horaInicio, nuevaHoraFin).stream()
+                .filter(otra -> !otra.getId().equals(reservaIdConst)).toList().isEmpty();
         if (conflicto) {
             throw new IllegalArgumentException("El espacio tiene otra reserva en ese período.");
         }
@@ -214,6 +300,18 @@ public class ParqueaderoService {
 
     @Transactional
     public Movimiento registrarIngreso(String placa, String tipoVehiculo, String correoCliente) {
+        return registrarIngreso(placa, tipoVehiculo, correoCliente, null);
+        }
+
+        @Transactional
+        public Movimiento confirmarIngresoReserva(Integer reservaId) {
+        Reserva reserva = reservaRepository.findById(reservaId)
+            .orElseThrow(() -> new IllegalArgumentException("No se encontró la reserva."));
+        return registrarIngreso(reserva.getVehiculo().getPlaca(), reserva.getVehiculo().getTipoVehiculo(),
+            reserva.getUsuario().getCorreo(), reservaId);
+        }
+
+        private Movimiento registrarIngreso(String placa, String tipoVehiculo, String correoCliente, Integer reservaIdRequerida) {
         String normalizedPlate = normalizePlate(placa);
         expirarReservas(LocalDateTime.now());
         Usuarios cliente = usuariosRepository.findByCorreoAndEstado(correoCliente, "activo")
@@ -238,13 +336,23 @@ public class ParqueaderoService {
         }
 
         LocalDateTime now = LocalDateTime.now();
-        Reserva reserva = reservaRepository.findFirstByVehiculoAndEstadoOrderByHoraInicioDesc(vehiculo, "reservada").orElse(null);
+        Reserva reserva = reservaIdRequerida == null
+                ? reservaRepository.findFirstByVehiculoAndEstadoOrderByHoraInicioDesc(vehiculo, "reservada").orElse(null)
+                : reservaRepository.findLockedById(reservaIdRequerida)
+                        .orElseThrow(() -> new IllegalArgumentException("La reserva ya no está disponible."));
         if (reserva != null) {
-            reserva = reservaRepository.findLockedById(reserva.getId())
-                    .orElseThrow(() -> new IllegalArgumentException("La reserva ya no está disponible."));
-            if (!"reservada".equalsIgnoreCase(reserva.getEstado()) || !reserva.getHoraFinEstimada().isAfter(now)) {
+            if (reservaIdRequerida == null) {
+                reserva = reservaRepository.findLockedById(reserva.getId())
+                        .orElseThrow(() -> new IllegalArgumentException("La reserva ya no está disponible."));
+            }
+            if (!"reservada".equalsIgnoreCase(reserva.getEstado()) || !reserva.getHoraFinEstimada().isAfter(now)
+                    || !reserva.getVehiculo().getId().equals(vehiculo.getId())
+                    || !reserva.getUsuario().getId_usuario().equals(cliente.getId_usuario())) {
                 throw new IllegalArgumentException("La reserva ya no está vigente.");
             }
+        }
+        if (reservaIdRequerida != null && reserva == null) {
+            throw new IllegalArgumentException("La reserva ya no está disponible.");
         }
         Puesto puesto = reserva == null ? consultarDisponibilidad(now, now.plusHours(1)).stream().findFirst()
             .orElseThrow(() -> new IllegalArgumentException("No hay espacios disponibles.")) : reserva.getEspacio();
@@ -398,8 +506,7 @@ public class ParqueaderoService {
     }
 
     private void actualizarEstadoPuesto(Puesto puesto, LocalDateTime ahora) {
-        if (OCUPADO.equalsIgnoreCase(puesto.getEstado())
-                || "mantenimiento".equalsIgnoreCase(puesto.getEstado())) {
+        if ("mantenimiento".equalsIgnoreCase(puesto.getEstado())) {
             return;
         }
         boolean tieneReservasVigentes = !reservaRepository.findByEspacio_IdAndEstadoInAndHoraFinEstimadaAfter(

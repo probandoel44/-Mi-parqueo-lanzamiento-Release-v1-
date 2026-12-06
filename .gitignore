@@ -35,3 +35,10 @@ build/
 # Archivos locales de ejecución
 logs*.txt
 Url repsositorio.txt
+
+# Variables de entorno y llaves
+.env
+.env.*
+!.env.example
+node_modules/
+dist/

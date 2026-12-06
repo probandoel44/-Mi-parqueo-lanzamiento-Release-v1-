@@ -52,7 +52,7 @@ class AuthControllerTest {
                 .thenReturn(Optional.of(user));
         when(passwordEncoder.matches("secret", "encoded-password")).thenReturn(true);
 
-        ResponseEntity<Map<String, String>> response = controller.login(request, session);
+        ResponseEntity<Map<String, Object>> response = controller.login(request, session);
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals("Autenticación satisfactoria.", response.getBody().get("mensaje"));
@@ -70,7 +70,7 @@ class AuthControllerTest {
                 .thenReturn(Optional.of(user));
         when(passwordEncoder.matches("wrong", "encoded-password")).thenReturn(false);
 
-        ResponseEntity<Map<String, String>> response = controller.login(request, session);
+        ResponseEntity<Map<String, Object>> response = controller.login(request, session);
 
         assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
         assertEquals("Error en la autenticación.", response.getBody().get("mensaje"));

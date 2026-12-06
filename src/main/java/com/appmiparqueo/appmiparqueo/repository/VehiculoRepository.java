@@ -11,6 +11,8 @@ public interface VehiculoRepository extends JpaRepository<Vehiculo, Integer> {
     @EntityGraph(attributePaths = "usuario")
     Optional<Vehiculo> findByPlacaIgnoreCaseAndActivoTrue(String placa);
     @EntityGraph(attributePaths = "usuario")
+    Optional<Vehiculo> findByPlacaIgnoreCase(String placa);
+    @EntityGraph(attributePaths = "usuario")
     Optional<Vehiculo> findByCodigoQrAndActivoTrue(String codigoQr);
     List<Vehiculo> findByUsuarioAndActivoTrueOrderByPlacaAsc(Usuarios usuario);
     List<Vehiculo> findAllByUsuario(Usuarios usuario);
