@@ -13,6 +13,7 @@ import com.appmiparqueo.appmiparqueo.repository.ReservaRepository;
 import com.appmiparqueo.appmiparqueo.repository.UbicacionVehiculoRepository;
 import com.appmiparqueo.appmiparqueo.repository.UsuariosRepository;
 import com.appmiparqueo.appmiparqueo.repository.VehiculoRepository;
+import java.time.LocalDateTime;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -74,14 +75,23 @@ public class UsuariosAdminService {
         pagoRepository.deleteAll(pagos);
         movimientoRepository.deleteAll(movimientos);
 
+        reservaRepository.deleteAll(reservas);
+
         reservas.forEach(reserva -> {
             var puesto = reserva.getEspacio();
-            if ("reservado".equalsIgnoreCase(puesto.getEstado())) {
-                puesto.setEstado("disponible");
-                puestoRepository.save(puesto);
+            if (!"reservado".equalsIgnoreCase(puesto.getEstado())
+                    && !"ocupado".equalsIgnoreCase(puesto.getEstado())) {
+                return;
             }
+            LocalDateTime ahora = LocalDateTime.now();
+            boolean tieneReservasOcupadas = !reservaRepository.findByEspacio_IdAndEstadoInAndHoraFinEstimadaAfter(
+                    puesto.getId(), List.of("ocupada"), ahora).isEmpty();
+            boolean tieneReservasVigentes = !reservaRepository.findByEspacio_IdAndEstadoInAndHoraFinEstimadaAfter(
+                    puesto.getId(), List.of("reservada"), ahora).isEmpty();
+            puesto.setEstado(tieneReservasOcupadas ? "ocupado"
+                    : (tieneReservasVigentes ? "reservado" : "disponible"));
+            puestoRepository.save(puesto);
         });
-        reservaRepository.deleteAll(reservas);
 
         fidelizacionRepository.findByUsuario(usuario).ifPresent(fidelizacionRepository::delete);
         alertaRepository.deleteAll(alertaRepository.findByUsuario(usuario));
