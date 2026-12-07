@@ -1,0 +1,13 @@
+**/.git
+**/.github
+**/.vscode
+**/target
+**/node_modules
+**/dist
+frontend/dist
+.idea
+*.log
+.env
+.env.*
+!.env.example
+MiParqueo_MVP.postman_collection.json
